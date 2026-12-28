@@ -1,0 +1,15 @@
+# Dependencies & Build Outputs
+node_modules/
+target/
+dist/
+out/
+pkg/
+pkg-web/
+pkg-node/
+*.vsix
+*.tsbuildinfo
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode-test/

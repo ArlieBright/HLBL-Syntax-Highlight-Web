@@ -1,0 +1,162 @@
+{
+  "Independent Sequence Skeleton": {
+    "prefix": "indseq",
+    "body": [
+      "INDEPENDENT_SEQUENCE ${1:SEQ_NAME}",
+      "",
+      "CONSTANTS",
+      "    ${2:MAX_LIMIT} = ${3:100.0};",
+      "",
+      "VARIABLES",
+      "    ${4:step_ok} : B;",
+      "",
+      "USER_LABELS",
+      "    ${5:valve_cmd} : BO0001;",
+      "",
+      "SUBROUTINES",
+      "",
+      "STATEMENTS",
+      "    $$${6:INIT}$$",
+      "    $0",
+      "",
+      "ENDSEQUENCE"
+    ],
+    "description": "Full Foxboro HLBL Independent Sequence (IND) template"
+  },
+  "Dependent Sequence Skeleton": {
+    "prefix": "depseq",
+    "body": [
+      "DEPENDENT_SEQUENCE ${1:DEP_NAME}",
+      "",
+      "VARIABLES",
+      "    ${2:done} : B;",
+      "",
+      "USER_LABELS",
+      "    ${3:out_cmd} : BO0001;",
+      "",
+      "STATEMENTS",
+      "    $$${4:START}$$",
+      "    $0",
+      "",
+      "ENDSEQUENCE"
+    ],
+    "description": "Foxboro HLBL Dependent Sequence (DEP) template"
+  },
+  "Exception Sequence Skeleton": {
+    "prefix": "excseq",
+    "body": [
+      "EXCEPTION_SEQUENCE ${1:EXC_NAME}",
+      "",
+      "USER_LABELS",
+      "    ${2:safe_valve} : BO0001;",
+      "",
+      "STATEMENTS",
+      "    $$${3:SAFE_STATE}$$",
+      "    ${2:safe_valve} := FALSE;",
+      "    SENDMSG(\"${4:Exception triggered}\", 1);",
+      "    $0",
+      "",
+      "ENDSEQUENCE"
+    ],
+    "description": "Foxboro HLBL Exception Sequence (EXC) template"
+  },
+  "IF ... THEN ... ENDIF": {
+    "prefix": "if",
+    "body": [
+      "IF ${1:condition} THEN",
+      "    $0",
+      "ENDIF;"
+    ],
+    "description": "Conditional IF block"
+  },
+  "IF ... THEN ... ELSE ... ENDIF": {
+    "prefix": "ifelse",
+    "body": [
+      "IF ${1:condition} THEN",
+      "    ${2}",
+      "ELSE",
+      "    $0",
+      "ENDIF;"
+    ],
+    "description": "Conditional IF/ELSE block"
+  },
+  "WHILE ... DO ... ENDWHILE": {
+    "prefix": "while",
+    "body": [
+      "WHILE ${1:condition} DO",
+      "    $0",
+      "ENDWHILE;"
+    ],
+    "description": "WHILE loop block"
+  },
+  "FOR ... TO ... DO ... ENDFOR": {
+    "prefix": "for",
+    "body": [
+      "FOR ${1:i} := ${2:1} TO ${3:10} DO",
+      "    $0",
+      "ENDFOR;"
+    ],
+    "description": "Counted FOR loop block"
+  },
+  "REPEAT ... UNTIL": {
+    "prefix": "repeat",
+    "body": [
+      "REPEAT",
+      "    $0",
+      "UNTIL ${1:condition};"
+    ],
+    "description": "Post-test REPEAT/UNTIL loop"
+  },
+  "SUBROUTINE": {
+    "prefix": "subroutine",
+    "body": [
+      "SUBROUTINE ${1:sub_name}(${2:arg : R});",
+      "VARIABLES",
+      "    ${3:local_var} : B;",
+      "STATEMENTS",
+      "    $0",
+      "ENDSUBROUTINE"
+    ],
+    "description": "Reusable HLBL subroutine"
+  },
+  "WAIT UNTIL ... AFTER ... GOTO": {
+    "prefix": "waituntil",
+    "body": [
+      "WAIT UNTIL (${1:condition}) AFTER ${2:60} GOTO ${3:TIMEOUT_LBL};"
+    ],
+    "description": "Conditional wait with timeout exception jump"
+  },
+  "MONITOR ... ENDMONITOR": {
+    "prefix": "monitor",
+    "body": [
+      "MONITOR",
+      "    WHEN (${1:condition}) DO",
+      "        $0",
+      "ENDMONITOR"
+    ],
+    "description": "Continuous MONITOR block"
+  },
+  "EXCEPTION ... ENDEXCEPTION": {
+    "prefix": "exception",
+    "body": [
+      "EXCEPTION ${1:EXC_HANDLER}",
+      "    $0",
+      "ENDEXCEPTION"
+    ],
+    "description": "Inline EXCEPTION handler block"
+  },
+  "SENDMSG": {
+    "prefix": "sendmsg",
+    "body": [
+      "SENDMSG(\"${1:Operator message}\", ${2:2});"
+    ],
+    "description": "Send message to Foxboro message group"
+  },
+  "SENDCONF": {
+    "prefix": "sendconf",
+    "body": [
+      "SENDCONF(\"${1:Confirm action?}\", ${2:1});"
+    ],
+    "description": "Send operator confirmation prompt"
+  }
+}

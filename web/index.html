@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Foxboro HLBL Studio — Rust/WASM Syntax Helper</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-badge">HLBL</span>
+          <div class="brand-text">
+            <h1>Foxboro HLBL Studio</h1>
+            <span class="brand-sub" id="wasm-badge">Loading Rust/WASM engine...</span>
+          </div>
+        </div>
+
+        <div class="toolbar-controls">
+          <label class="select-wrap" title="Load an example Foxboro HLBL sequence">
+            <span>Template</span>
+            <select id="sample-select"></select>
+          </label>
+
+          <button id="btn-open" class="btn" title="Open a local .s, .hlbl, .seq, or .i file">Open File</button>
+          <input id="file-input" type="file" accept=".s,.hlbl,.seq,.i,.txt" hidden />
+
+          <button id="btn-format" class="btn" title="Format HLBL document (Shift+Alt+F)">Format</button>
+          <button id="btn-download" class="btn" title="Download current sequence as .s file">Download .s</button>
+          <button id="btn-spec" class="btn btn-accent" title="Toggle Foxboro B0400DF Quick Reference">B0400DF Spec</button>
+          <button id="btn-theme" class="btn" title="Switch Dark / Light Theme">Light</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside class="sidebar" id="outline-panel">
+          <div class="panel-header">
+            <span>OUTLINE</span>
+            <span class="pill" id="symbol-count">0</span>
+          </div>
+          <div class="stats-grid" id="stats-grid"></div>
+          <div class="outline-tree" id="outline-tree"></div>
+        </aside>
+
+        <section class="editor-column">
+          <div class="editor-host" id="editor-container"></div>
+
+          <div class="problems-panel" id="problems-panel">
+            <div class="panel-header">
+              <span>PROBLEMS</span>
+              <div class="problem-badges">
+                <span class="badge-err" id="err-count">0 Errors</span>
+                <span class="badge-warn" id="warn-count">0 Warnings</span>
+                <span class="badge-hint" id="hint-count">0 Hints</span>
+              </div>
+            </div>
+            <div class="problems-list" id="problems-list"></div>
+          </div>
+        </section>
+
+        <aside class="spec-drawer hidden" id="spec-drawer">
+          <div class="panel-header">
+            <span>FOXBORO B0400DF REFERENCE</span>
+            <button id="btn-close-spec" class="icon-btn" title="Close reference">&times;</button>
+          </div>
+          <div class="spec-search-bar">
+            <input id="spec-search" type="search" placeholder="Search keywords, functions, types..." />
+          </div>
+          <div class="spec-list" id="spec-list"></div>
+        </aside>
+      </main>
+
+      <footer class="statusbar">
+        <div class="status-left">
+          <span id="status-diag">Initializing...</span>
+          <span class="sep">|</span>
+          <span id="status-file">reactor_batch.s</span>
+        </div>
+        <div class="status-right">
+          <span id="status-cursor">Ln 1, Col 1</span>
+          <span class="sep">|</span>
+          <span>Foxboro I/A HLBL</span>
+          <span class="sep">|</span>
+          <span>Rust + WebAssembly</span>
+        </div>
+      </footer>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

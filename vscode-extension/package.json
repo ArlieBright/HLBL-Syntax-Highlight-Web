@@ -1,0 +1,84 @@
+{
+  "name": "foxboro-hlbl-syntax-helper",
+  "displayName": "Foxboro HLBL Syntax Helper (Rust/WASM)",
+  "description": "Full Foxboro I/A Series HLBL (B0400DF) language support powered by a shared Rust/WebAssembly engine: syntax highlighting, diagnostics, hover docs, IntelliSense, snippets, go-to-definition, outline, folding, and formatting.",
+  "version": "0.1.0",
+  "publisher": "ArlieBright",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Snippets",
+    "Formatters"
+  ],
+  "keywords": [
+    "Foxboro",
+    "HLBL",
+    "I/A Series",
+    "EcoStruxure",
+    "DCS",
+    "Sequence Control",
+    "B0400DF",
+    "WebAssembly"
+  ],
+  "activationEvents": [
+    "onLanguage:hlbl"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "hlbl",
+        "aliases": [
+          "Foxboro HLBL",
+          "HLBL",
+          "hlbl"
+        ],
+        "extensions": [
+          ".s",
+          ".hlbl",
+          ".seq",
+          ".i"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "hlbl",
+        "scopeName": "source.hlbl",
+        "path": "./syntaxes/hlbl.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "hlbl",
+        "path": "./snippets/hlbl.json"
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "hlbl",
+        "scopes": {
+          "stepLabel": ["entity.name.section.hlbl"],
+          "omReference": ["variable.other.member.hlbl"],
+          "ioParam": ["support.variable.hlbl"],
+          "userLabel": ["variable.other.property.hlbl"],
+          "subroutine": ["entity.name.function.hlbl"]
+        }
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.7.3"
+  }
+}
