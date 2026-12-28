@@ -24,6 +24,7 @@ pub enum TokenKind {
     Identifier,
     Operator,
     Punctuation,
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -525,12 +526,23 @@ pub fn lex(source: &str) -> LexResult {
             }
         }
 
-        // Single-char operators & punctuation
+        // Single-char operators, punctuation, and illegal characters
         let c = advance(&mut i, &mut line, &mut col);
         let text = c.to_string();
         let kind = match c {
             '+' | '-' | '*' | '/' | '=' | '<' | '>' | '^' => TokenKind::Operator,
-            _ => TokenKind::Punctuation,
+            ';' | ':' | ',' | '.' | '(' | ')' | '[' | ']' => TokenKind::Punctuation,
+            _ => {
+                diagnostics.push(LexDiagnostic {
+                    code: "HLBL019",
+                    message: format!("Unexpected character '{}' in HLBL source.", c),
+                    line: start_line,
+                    start_col,
+                    end_line: line,
+                    end_col: col,
+                });
+                TokenKind::Unknown
+            }
         };
         tokens.push(Token {
             kind,

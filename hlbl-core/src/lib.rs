@@ -219,4 +219,61 @@ ENDSEQUENCE
         let formatted = analyzer::format_hlbl(messy);
         assert!(formatted.contains("    IF TRUE THEN\n        WAIT 5;\n    ENDIF;"));
     }
+
+    #[test]
+    fn catches_undeclared_variables_and_scope_errors() {
+        let src = r#"
+INDEPENDENT_SEQUENCE S1
+VARIABLES
+    declared_x : I;
+SUBROUTINES
+    SUBROUTINE helper(arg_a : R);
+    VARIABLES
+        local_only : B;
+    STATEMENTS
+        local_only := (arg_a > 0.0);
+        undeclared_in_sub := 1;
+    ENDSUBROUTINE
+STATEMENTS
+    declared_x := 1;
+    declared_y := declared_x + 1;
+    local_only := FALSE;
+ENDSEQUENCE
+"#;
+        let res = analyzer::analyze(src);
+        let hlbl017: Vec<_> = res.diagnostics.iter().filter(|d| d.code == "HLBL017").collect();
+        assert_eq!(hlbl017.len(), 3, "Expected 3 HLBL017 errors, got: {:#?}", hlbl017);
+        assert!(hlbl017.iter().any(|d| d.message.contains("undeclared_in_sub")));
+        assert!(hlbl017.iter().any(|d| d.message.contains("declared_y") && d.message.contains("Did you mean 'declared_x'")));
+        assert!(hlbl017.iter().any(|d| d.message.contains("local to subroutine")));
+    }
+
+    #[test]
+    fn catches_missing_then_do_bad_types_and_const_assign() {
+        let src = r#"
+INDEPENDENT_SEQUENCE S1
+CONSTANTS
+    MY_CONST = 10;
+VARIABLES
+    bad_var : FLOAT;
+    x : I;
+STATEMENTS
+    MY_CONST := 20;
+    OP_ERR := 0;
+    x := ;
+    IF x > 5
+        WAIT 1;
+    ENDIF;
+    WHILE x > 0
+        WAIT 1;
+    ENDWHILE;
+ENDSEQUENCE
+"#;
+        let res = analyzer::analyze(src);
+        assert!(res.diagnostics.iter().any(|d| d.code == "HLBL018" && d.message.contains("THEN")));
+        assert!(res.diagnostics.iter().any(|d| d.code == "HLBL018" && d.message.contains("DO")));
+        assert!(res.diagnostics.iter().any(|d| d.code == "HLBL019" && d.message.contains("FLOAT")));
+        assert!(res.diagnostics.iter().any(|d| d.code == "HLBL020"));
+        assert_eq!(res.diagnostics.iter().filter(|d| d.code == "HLBL021").count(), 2);
+    }
 }

@@ -242,6 +242,8 @@ USER_LABELS
 STATEMENTS
     $$TEST_STEP$$
     counter = 10;
+    undeclared_var := counter + 1;
+    MAX_VAL := 75.0;
     WAIT 5
     EXITLOOP;
     CALL missing_subroutine();

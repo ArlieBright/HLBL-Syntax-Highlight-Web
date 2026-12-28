@@ -223,6 +223,67 @@ fn strip_label_delimiters(text: &str) -> String {
     text.trim_matches(|c| c == '<' || c == '>' || c == '$').trim().to_string()
 }
 
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a_chars: Vec<char> = a.chars().collect();
+    let b_chars: Vec<char> = b.chars().collect();
+    let m = a_chars.len();
+    let n = b_chars.len();
+    if m == 0 {
+        return n;
+    }
+    if n == 0 {
+        return m;
+    }
+    let mut prev: Vec<usize> = (0..=n).collect();
+    let mut curr = vec![0usize; n + 1];
+    for i in 1..=m {
+        curr[0] = i;
+        for j in 1..=n {
+            let cost = if a_chars[i - 1] == b_chars[j - 1] { 0 } else { 1 };
+            curr[j] = (prev[j] + 1).min(curr[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[n]
+}
+
+fn suggest_similar<'a>(needle_upper: &str, candidates: impl Iterator<Item = &'a str>) -> Option<String> {
+    if needle_upper.len() < 2 {
+        return None;
+    }
+    let max_dist = if needle_upper.len() <= 4 { 1 } else { 2 };
+    let mut best: Option<(usize, String)> = None;
+    for cand in candidates {
+        let cand_upper = cand.to_ascii_uppercase();
+        if cand_upper == needle_upper {
+            continue;
+        }
+        let d = edit_distance(needle_upper, &cand_upper);
+        if d <= max_dist {
+            if best.as_ref().map(|(bd, _)| d < *bd).unwrap_or(true) {
+                best = Some((d, cand.to_string()));
+            }
+        }
+    }
+    best.map(|(_, s)| s)
+}
+
+fn is_readonly_sysvar(upper: &str) -> bool {
+    matches!(
+        upper,
+        "OP_ERR"
+            | "STMNO"
+            | "BLOCK_STMNO"
+            | "SUBRNO"
+            | "SUBR_LEVEL"
+            | "SBXNO"
+            | "STEPNO"
+            | "ACTCASES"
+            | "COMPOUND_NAME"
+            | "BLOCK_NAME"
+    )
+}
+
 fn parse_om_parts(text: &str) -> (Option<&str>, Option<&str>, Option<&str>, Vec<String>) {
     let mut warnings = Vec::new();
     let trimmed = text.trim_start_matches(':');
@@ -301,6 +362,7 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
         .collect();
 
     let mut folding_ranges: Vec<FoldingRange> = Vec::new();
+    let mut defined_macros: HashSet<String> = HashSet::new();
     for tok in &tokens {
         if tok.kind == TokenKind::Comment && tok.end_line > tok.line {
             folding_ranges.push(FoldingRange {
@@ -308,6 +370,19 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                 end_line: tok.end_line,
                 kind: "comment".to_string(),
             });
+        } else if tok.kind == TokenKind::Preprocessor {
+            let trimmed = tok.text.trim_start_matches('#').trim();
+            let mut parts = trimmed.split_whitespace();
+            if let Some(dir) = parts.next() {
+                if dir.eq_ignore_ascii_case("define") {
+                    if let Some(macro_name) = parts.next() {
+                        let clean = macro_name.split('(').next().unwrap_or(macro_name);
+                        if !clean.is_empty() {
+                            defined_macros.insert(clean.to_ascii_uppercase());
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -335,11 +410,14 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
 
     let mut declared_labels: HashMap<String, (u32, u32, u32)> = HashMap::new();
     let mut declared_subs: HashMap<String, (u32, u32, u32)> = HashMap::new();
+    let mut declared_exceptions: HashSet<String> = HashSet::new();
     let mut declared_names_block: HashMap<String, (SymbolKind, u32)> = HashMap::new();
     let mut declared_names_sub: HashMap<String, HashSet<String>> = HashMap::new();
 
     let mut goto_refs: Vec<(String, u32, u32, u32)> = Vec::new();
     let mut call_refs: Vec<(String, u32, u32, u32)> = Vec::new();
+    let mut ident_refs: Vec<(&Token, Option<String>)> = Vec::new();
+    let mut skip_ident_indices: HashSet<usize> = HashSet::new();
     let mut used_identifiers: HashSet<String> = HashSet::new();
 
     let mut stats = DocumentStats {
@@ -777,8 +855,28 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                         && code_tokens[j].text != ";"
                         && code_tokens[j].line == tok.line
                     {
+                        if code_tokens[j].kind == TokenKind::Identifier {
+                            used_identifiers.insert(code_tokens[j].upper.clone());
+                            ident_refs.push((code_tokens[j], None));
+                        }
                         val_parts.push(code_tokens[j].text.clone());
                         j += 1;
+                    }
+                    let has_semi = j < code_tokens.len() && code_tokens[j].text == ";";
+                    if !has_semi {
+                        let end_tok = if j > idx + 2 { code_tokens[j - 1] } else { tok };
+                        diagnostics.push(Diagnostic {
+                            code: "HLBL013".to_string(),
+                            severity: Severity::Warning,
+                            message: format!(
+                                "Constant declaration '{}' is missing a terminating semicolon ';'.",
+                                tok.text
+                            ),
+                            line: end_tok.line,
+                            start_col: end_tok.start_col,
+                            end_line: end_tok.end_line,
+                            end_col: end_tok.end_col,
+                        });
                     }
                     let val_str = val_parts.join(" ");
                     stats.constants += 1;
@@ -805,11 +903,7 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                             children: Vec::new(),
                         });
                     }
-                    idx = if j < code_tokens.len() && code_tokens[j].text == ";" {
-                        j + 1
-                    } else {
-                        j
-                    };
+                    idx = if has_semi { j + 1 } else { j };
                     continue;
                 }
             }
@@ -838,6 +932,50 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                         {
                             type_parts.push(code_tokens[k].text.clone());
                             k += 1;
+                        }
+                        let has_semi = k < code_tokens.len() && code_tokens[k].text == ";";
+                        if !has_semi {
+                            let end_tok = if k > j + 1 { code_tokens[k - 1] } else { code_tokens[j] };
+                            diagnostics.push(Diagnostic {
+                                code: "HLBL013".to_string(),
+                                severity: Severity::Warning,
+                                message: format!(
+                                    "Variable declaration '{}' is missing a terminating semicolon ';'.",
+                                    tok.text
+                                ),
+                                line: end_tok.line,
+                                start_col: end_tok.start_col,
+                                end_line: end_tok.end_line,
+                                end_col: end_tok.end_col,
+                            });
+                        }
+                        if k == j + 1 {
+                            diagnostics.push(Diagnostic {
+                                code: "HLBL019".to_string(),
+                                severity: Severity::Error,
+                                message: format!(
+                                    "Missing data type after ':' in variable declaration '{}'.",
+                                    tok.text
+                                ),
+                                line: code_tokens[j].line,
+                                start_col: code_tokens[j].start_col,
+                                end_line: code_tokens[j].end_line,
+                                end_col: code_tokens[j].end_col,
+                            });
+                        } else if code_tokens[j + 1].kind != TokenKind::KeywordType {
+                            let bad_ty = code_tokens[j + 1];
+                            diagnostics.push(Diagnostic {
+                                code: "HLBL019".to_string(),
+                                severity: Severity::Error,
+                                message: format!(
+                                    "Invalid Foxboro HLBL data type '{}' (expected B, I, R, S, S6, S12, S80, BOOLEAN, INTEGER, REAL, or STRING).",
+                                    bad_ty.text
+                                ),
+                                line: bad_ty.line,
+                                start_col: bad_ty.start_col,
+                                end_line: bad_ty.end_line,
+                                end_col: bad_ty.end_col,
+                            });
                         }
                         let ty_str = type_parts.join("");
                         for vt in var_toks {
@@ -925,6 +1063,26 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                             k
                         };
                         continue;
+                    } else {
+                        diagnostics.push(Diagnostic {
+                            code: "HLBL019".to_string(),
+                            severity: Severity::Error,
+                            message: format!(
+                                "Malformed declaration '{}' in VARIABLES (expected '<name> : <TYPE>;').",
+                                tok.text
+                            ),
+                            line: tok.line,
+                            start_col: tok.start_col,
+                            end_line: tok.end_line,
+                            end_col: tok.end_col,
+                        });
+                        // Skip rest of malformed line
+                        let mut k = idx + 1;
+                        while k < code_tokens.len() && code_tokens[k].line == tok.line {
+                            k += 1;
+                        }
+                        idx = k;
+                        continue;
                     }
                 }
             }
@@ -1004,6 +1162,22 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                         }
                         target_parts.push(kt.text.clone());
                         k += 1;
+                    }
+                    let has_semi = k < code_tokens.len() && code_tokens[k].text == ";";
+                    if !has_semi {
+                        let end_tok = if k > idx + 2 { code_tokens[k - 1] } else { code_tokens[idx + 1] };
+                        diagnostics.push(Diagnostic {
+                            code: "HLBL013".to_string(),
+                            severity: Severity::Warning,
+                            message: format!(
+                                "USER_LABELS entry '{}' is missing a terminating semicolon ';'.",
+                                tok.text
+                            ),
+                            line: end_tok.line,
+                            start_col: end_tok.start_col,
+                            end_line: end_tok.end_line,
+                            end_col: end_tok.end_col,
+                        });
                     }
                     let target_str = target_parts.join(" ");
                     stats.user_labels += 1;
@@ -1220,6 +1394,8 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                     && code_tokens[idx + 1].kind == TokenKind::Identifier
                     && code_tokens[idx + 1].line == tok.line
                 {
+                    skip_ident_indices.insert(idx + 1);
+                    declared_exceptions.insert(code_tokens[idx + 1].upper.clone());
                     code_tokens[idx + 1].text.clone()
                 } else {
                     "EXCEPTION".to_string()
@@ -1284,6 +1460,12 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                     });
                 }
             }
+            "DISABLE" | "ENABLE" => {
+                if idx + 1 < code_tokens.len() && code_tokens[idx + 1].kind == TokenKind::Identifier
+                {
+                    skip_ident_indices.insert(idx + 1);
+                }
+            }
             "GOTO" => {
                 if idx + 1 < code_tokens.len() {
                     let target = code_tokens[idx + 1];
@@ -1294,6 +1476,7 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                     };
                     if target.kind == TokenKind::Identifier || target.kind == TokenKind::StatementLabel
                     {
+                        skip_ident_indices.insert(idx + 1);
                         used_identifiers.insert(target_name.clone());
                         goto_refs.push((target_name, target.line, target.start_col, target.end_col));
                     }
@@ -1303,6 +1486,7 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                 if idx + 1 < code_tokens.len() && code_tokens[idx + 1].kind == TokenKind::Identifier
                 {
                     let target = code_tokens[idx + 1];
+                    skip_ident_indices.insert(idx + 1);
                     used_identifiers.insert(target.upper.clone());
                     call_refs.push((
                         target.upper.clone(),
@@ -1313,8 +1497,12 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                 }
             }
             _ => {
-                if tok.kind == TokenKind::Identifier && section == ActiveSection::Statements {
+                if tok.kind == TokenKind::Identifier
+                    && section == ActiveSection::Statements
+                    && !skip_ident_indices.contains(&idx)
+                {
                     used_identifiers.insert(tok.upper.clone());
+                    ident_refs.push((tok, current_subroutine.clone()));
                 }
             }
         }
@@ -1427,8 +1615,69 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
         }
     }
 
-    // Pass 2: Line-level statement checks (HLBL013 missing semicolon, HLBL014 '=' instead of ':=')
-    check_statement_lines(&code_tokens, &mut diagnostics);
+    // Check undeclared identifiers/variables used in STATEMENTS & CONSTANTS (HLBL017)
+    for (tok, ref_scope) in ident_refs {
+        let in_block = declared_names_block.contains_key(&tok.upper);
+        let in_sub = ref_scope
+            .as_ref()
+            .and_then(|s| declared_names_sub.get(s))
+            .map(|set| set.contains(&tok.upper))
+            .unwrap_or(false);
+        let is_macro = defined_macros.contains(&tok.upper);
+        let is_exc = declared_exceptions.contains(&tok.upper);
+        let is_sub_name = declared_subs.contains_key(&tok.upper);
+
+        if !in_block && !in_sub && !is_macro && !is_exc && !is_sub_name {
+            // Check if declared locally in a different subroutine
+            let in_other_sub = declared_names_sub
+                .iter()
+                .find(|(sub_name, set)| {
+                    Some(*sub_name) != ref_scope.as_ref() && set.contains(&tok.upper)
+                })
+                .map(|(sub_name, _)| sub_name.clone());
+
+            let msg = if let Some(other_sub) = in_other_sub {
+                format!(
+                    "Variable '{}' is local to subroutine '{}' and is not in scope here.",
+                    tok.text, other_sub
+                )
+            } else {
+                // Collect in-scope candidate names + HLBL keywords for a helpful suggestion
+                let mut candidates: Vec<&str> = decls
+                    .iter()
+                    .filter(|d| d.scope.is_none() || d.scope == ref_scope)
+                    .map(|d| d.name.as_str())
+                    .collect();
+                for entry in SPEC_ENTRIES {
+                    candidates.push(entry.name);
+                }
+                if let Some(suggestion) = suggest_similar(&tok.upper, candidates.into_iter()) {
+                    format!(
+                        "Undeclared variable or identifier '{}' (not declared in CONSTANTS, VARIABLES, or USER_LABELS). Did you mean '{}'?",
+                        tok.text, suggestion
+                    )
+                } else {
+                    format!(
+                        "Undeclared variable or identifier '{}' (not declared in CONSTANTS, VARIABLES, or USER_LABELS).",
+                        tok.text
+                    )
+                }
+            };
+
+            diagnostics.push(Diagnostic {
+                code: "HLBL017".to_string(),
+                severity: Severity::Error,
+                message: msg,
+                line: tok.line,
+                start_col: tok.start_col,
+                end_line: tok.end_line,
+                end_col: tok.end_col,
+            });
+        }
+    }
+
+    // Pass 2: Line-level statement checks (HLBL013, HLBL014, HLBL018, HLBL019, HLBL020, HLBL021)
+    check_statement_lines(&code_tokens, &declared_names_block, &mut diagnostics);
 
     // Unused hints (HLBL016)
     for d in &decls {
@@ -1509,6 +1758,7 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
             TokenKind::BooleanLiteral => "boolean",
             TokenKind::Operator => "operator",
             TokenKind::Punctuation => "punctuation",
+            TokenKind::Unknown => "operator",
             TokenKind::Identifier => match decl_kind_map.get(&tok.upper) {
                 Some(SymbolKind::Constant) => "constant",
                 Some(SymbolKind::Variable) => "variable",
@@ -1602,7 +1852,11 @@ fn close_block(
     }
 }
 
-fn check_statement_lines(code_tokens: &[&Token], diagnostics: &mut Vec<Diagnostic>) {
+fn check_statement_lines(
+    code_tokens: &[&Token],
+    declared_names_block: &HashMap<String, (SymbolKind, u32)>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     // Group non-comment tokens by line
     let mut lines_map: Vec<(u32, Vec<&Token>)> = Vec::new();
     for &t in code_tokens {
@@ -1662,7 +1916,134 @@ fn check_statement_lines(code_tokens: &[&Token], diagnostics: &mut Vec<Diagnosti
             continue;
         }
 
+        // Check if next line continues this header/expression
+        let next_first_upper = lines_map
+            .get(line_idx + 1)
+            .map(|(_, nt)| nt[0].upper.as_str())
+            .unwrap_or("");
+        let next_continues = matches!(
+            next_first_upper,
+            "THEN" | "DO" | "AFTER" | "AND" | "OR" | "XOR" | "+" | "-" | "*" | "/" | ";"
+        );
+
+        // HLBL018 & HLBL020: Structural checks for IF/ELSEIF/WHILE/FOR/WHEN headers
+        if matches!(fu, "IF" | "ELSEIF") && !next_continues {
+            if let Some(then_pos) = line_toks.iter().position(|t| t.upper == "THEN") {
+                if then_pos == 1 {
+                    diagnostics.push(Diagnostic {
+                        code: "HLBL020".to_string(),
+                        severity: Severity::Error,
+                        message: format!("Missing condition expression between '{}' and 'THEN'.", first.text),
+                        line: first.line,
+                        start_col: first.start_col,
+                        end_line: line_toks[then_pos].end_line,
+                        end_col: line_toks[then_pos].end_col,
+                    });
+                }
+            } else {
+                diagnostics.push(Diagnostic {
+                    code: "HLBL018".to_string(),
+                    severity: Severity::Error,
+                    message: format!("'{}' statement is missing 'THEN'.", first.text),
+                    line: first.line,
+                    start_col: first.start_col,
+                    end_line: last.end_line,
+                    end_col: last.end_col,
+                });
+            }
+        } else if matches!(fu, "WHILE" | "WHEN") && !next_continues {
+            if let Some(do_pos) = line_toks.iter().position(|t| t.upper == "DO") {
+                if do_pos == 1 {
+                    diagnostics.push(Diagnostic {
+                        code: "HLBL020".to_string(),
+                        severity: Severity::Error,
+                        message: format!("Missing condition expression between '{}' and 'DO'.", first.text),
+                        line: first.line,
+                        start_col: first.start_col,
+                        end_line: line_toks[do_pos].end_line,
+                        end_col: line_toks[do_pos].end_col,
+                    });
+                }
+            } else {
+                diagnostics.push(Diagnostic {
+                    code: "HLBL018".to_string(),
+                    severity: Severity::Error,
+                    message: format!("'{}' statement is missing 'DO'.", first.text),
+                    line: first.line,
+                    start_col: first.start_col,
+                    end_line: last.end_line,
+                    end_col: last.end_col,
+                });
+            }
+        } else if fu == "FOR" && !next_continues {
+            let has_assign = line_toks.iter().any(|t| t.text == ":=");
+            let has_bound = line_toks.iter().any(|t| matches!(t.upper.as_str(), "TO" | "DOWNTO"));
+            let has_do = line_toks.iter().any(|t| t.upper == "DO");
+            if !has_assign || !has_bound || !has_do {
+                diagnostics.push(Diagnostic {
+                    code: "HLBL018".to_string(),
+                    severity: Severity::Error,
+                    message: "Malformed FOR loop header (expected: FOR <var> := <start> TO|DOWNTO <end> DO).".to_string(),
+                    line: first.line,
+                    start_col: first.start_col,
+                    end_line: last.end_line,
+                    end_col: last.end_col,
+                });
+            }
+        }
+
+        // HLBL020 & HLBL021: Assignment checks (missing RHS, assigning to CONSTANT or read-only sysvar)
+        if let Some(assign_pos) = line_toks.iter().position(|t| t.text == ":=") {
+            if fu != "FOR" {
+                // Missing RHS expression (e.g., `x := ;` or `x :=`)
+                if assign_pos + 1 >= line_toks.len() || line_toks[assign_pos + 1].text == ";" {
+                    let atok = line_toks[assign_pos];
+                    diagnostics.push(Diagnostic {
+                        code: "HLBL020".to_string(),
+                        severity: Severity::Error,
+                        message: "Missing expression on right-hand side of ':=' assignment.".to_string(),
+                        line: atok.line,
+                        start_col: atok.start_col,
+                        end_line: atok.end_line,
+                        end_col: atok.end_col,
+                    });
+                }
+
+                // Assigning to a declared CONSTANT or read-only system variable
+                if first.kind == TokenKind::KeywordSystemVar && is_readonly_sysvar(fu) {
+                    diagnostics.push(Diagnostic {
+                        code: "HLBL021".to_string(),
+                        severity: Severity::Error,
+                        message: format!(
+                            "Cannot assign to read-only Foxboro system variable '{}'.",
+                            first.text
+                        ),
+                        line: first.line,
+                        start_col: first.start_col,
+                        end_line: first.end_line,
+                        end_col: first.end_col,
+                    });
+                } else if first.kind == TokenKind::Identifier {
+                    if let Some((SymbolKind::Constant, _)) = declared_names_block.get(&first.upper) {
+                        diagnostics.push(Diagnostic {
+                            code: "HLBL021".to_string(),
+                            severity: Severity::Error,
+                            message: format!(
+                                "Cannot assign to constant '{}' declared in CONSTANTS.",
+                                first.text
+                            ),
+                            line: first.line,
+                            start_col: first.start_col,
+                            end_line: first.end_line,
+                            end_col: first.end_col,
+                        });
+                    }
+                }
+            }
+        }
+
         // HLBL014: Assignment with '=' instead of ':=' at statement start (e.g., `x = 5;` or `x[i] = 5;`)
+        // HLBL019: Bare invalid statement starting with an identifier that isn't an assignment
         if matches!(
             first.kind,
             TokenKind::Identifier | TokenKind::IoParam | TokenKind::OmReference
@@ -1684,6 +2065,22 @@ fn check_statement_lines(code_tokens: &[&Token], diagnostics: &mut Vec<Diagnosti
                     start_col: eq.start_col,
                     end_line: eq.end_line,
                     end_col: eq.end_col,
+                });
+            } else if (op_pos >= line_toks.len() || line_toks[op_pos].text != ":=")
+                && !next_continues
+                && !matches!(next_first_upper, ":=" | "=")
+            {
+                diagnostics.push(Diagnostic {
+                    code: "HLBL019".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "Invalid statement starting with '{}' — expected assignment (':='), CALL, GOTO, or a valid HLBL command.",
+                        first.text
+                    ),
+                    line: first.line,
+                    start_col: first.start_col,
+                    end_line: last.end_line,
+                    end_col: last.end_col,
                 });
             }
         }
@@ -1715,66 +2112,52 @@ fn check_statement_lines(code_tokens: &[&Token], diagnostics: &mut Vec<Diagnosti
                 ";" | "," | "+" | "-" | "*" | "/" | ":=" | "=" | "<>" | "<" | "<=" | ">" | ">=" | "(" | "["
             );
 
-        if !is_non_semicolon_line {
-            // Check if next line starts with a continuation operator or clause (AFTER, GOTO, THEN, DO, AND, OR, etc.)
-            let next_continues = lines_map
-                .get(line_idx + 1)
-                .map(|(_, nt)| {
-                    let nu = nt[0].upper.as_str();
-                    matches!(
-                        nu,
-                        "THEN" | "DO" | "AFTER" | "AND" | "OR" | "XOR" | "+" | "-" | "*" | "/" | ";"
-                    )
-                })
-                .unwrap_or(false);
+        if !is_non_semicolon_line && !next_continues {
+            let is_stmt_line = matches!(
+                fu,
+                "CALL"
+                    | "GOTO"
+                    | "WAIT"
+                    | "SENDMSG"
+                    | "SENDCONF"
+                    | "ACTIVATE"
+                    | "DEACTIVATE"
+                    | "START_TIMER"
+                    | "STOP_TIMER"
+                    | "SET_SBXS"
+                    | "SET_ARRAY"
+                    | "MULT_ARRAY"
+                    | "DISABLE"
+                    | "ENABLE"
+                    | "EXIT"
+                    | "EXITLOOP"
+                    | "ABORT"
+                    | "RETRY"
+                    | "RETURN"
+                    | "ENDIF"
+                    | "END_IF"
+                    | "ENDWHILE"
+                    | "END_WHILE"
+                    | "ENDFOR"
+                    | "END_FOR"
+                    | "ENDCASE"
+                    | "END_CASE"
+                    | "UNTIL"
+            ) || line_toks.iter().any(|t| t.text == ":=");
 
-            if !next_continues {
-                let is_stmt_line = matches!(
-                    fu,
-                    "CALL"
-                        | "GOTO"
-                        | "WAIT"
-                        | "SENDMSG"
-                        | "SENDCONF"
-                        | "ACTIVATE"
-                        | "DEACTIVATE"
-                        | "START_TIMER"
-                        | "STOP_TIMER"
-                        | "SET_SBXS"
-                        | "SET_ARRAY"
-                        | "MULT_ARRAY"
-                        | "DISABLE"
-                        | "ENABLE"
-                        | "EXIT"
-                        | "EXITLOOP"
-                        | "ABORT"
-                        | "RETRY"
-                        | "RETURN"
-                        | "ENDIF"
-                        | "END_IF"
-                        | "ENDWHILE"
-                        | "END_WHILE"
-                        | "ENDFOR"
-                        | "END_FOR"
-                        | "ENDCASE"
-                        | "END_CASE"
-                        | "UNTIL"
-                ) || line_toks.iter().any(|t| t.text == ":=");
-
-                if is_stmt_line {
-                    diagnostics.push(Diagnostic {
-                        code: "HLBL013".to_string(),
-                        severity: Severity::Warning,
-                        message: format!(
-                            "Statement on line {} appears to be missing a terminating semicolon ';'.",
-                            ln + 1
-                        ),
-                        line: last.line,
-                        start_col: last.start_col,
-                        end_line: last.end_line,
-                        end_col: last.end_col,
-                    });
-                }
+            if is_stmt_line {
+                diagnostics.push(Diagnostic {
+                    code: "HLBL013".to_string(),
+                    severity: Severity::Warning,
+                    message: format!(
+                        "Statement on line {} appears to be missing a terminating semicolon ';'.",
+                        ln + 1
+                    ),
+                    line: last.line,
+                    start_col: last.start_col,
+                    end_line: last.end_line,
+                    end_col: last.end_col,
+                });
             }
         }
     }

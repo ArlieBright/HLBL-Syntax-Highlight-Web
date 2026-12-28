@@ -207,3 +207,8 @@ Additional built-in read-only system attributes:
 | `HLBL014` | Warning | Single `=` used where assignment `:=` was likely intended |
 | `HLBL015` | Warning | Declaration section appears out of canonical HLBL order (after main `STATEMENTS`) |
 | `HLBL016` | Hint | Declared `<<label>>`, variable, or constant is never referenced |
+| `HLBL017` | Error | Undeclared variable or identifier used in `STATEMENTS` or `CONSTANTS` (with scope & "Did you mean?" checks) |
+| `HLBL018` | Error | Malformed control-flow header (missing `THEN` after `IF`/`ELSEIF`, missing `DO` after `WHILE`/`FOR`/`WHEN`) |
+| `HLBL019` | Error | Invalid character, invalid data type in `VARIABLES`, or malformed declaration/statement |
+| `HLBL020` | Error | Missing condition expression (`IF THEN`, `WHILE DO`) or missing right-hand side of `:=` |
+| `HLBL021` | Error | Attempted assignment (`:=`) to a declared `CONSTANT` or read-only Foxboro system variable |
