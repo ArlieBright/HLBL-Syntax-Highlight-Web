@@ -1,5 +1,7 @@
 # Foxboro HLBL Syntax Helper (Rust + WebAssembly)
 
+**Live Interactive Browser IDE:** https://arliebright.github.io/HLBL-Syntax-Highlight-Web/
+
 A shared **Rust → WebAssembly** language engine for **Foxboro I/A Series / EcoStruxure Foxboro DCS HLBL (High Level Batch Language — B0400DF / B0193AW)** powering both:
 
 1. **Interactive Browser IDE (`web/`)** — Full Monaco Editor (VS Code's browser editor) running 100% client-side via WebAssembly (hostable as a static site on GitHub Pages).
