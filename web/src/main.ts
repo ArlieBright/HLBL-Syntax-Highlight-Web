@@ -128,35 +128,118 @@ async function bootstrap(): Promise<void> {
     editor.focus();
   };
 
+  const collapsedNodes = new Set<string>();
+  let lastSymbols: WasmSymbol[] = [];
+
   const renderOutline = (symbols: WasmSymbol[]) => {
+    lastSymbols = symbols;
     outlineTree.innerHTML = '';
     let total = 0;
 
-    const addNode = (sym: WasmSymbol, depth: number) => {
-      total += 1;
+    const countAll = (nodes: WasmSymbol[]): number =>
+      nodes.reduce((acc, n) => acc + 1 + countAll(n.children), 0);
+    total = countAll(symbols);
+
+    const addNode = (sym: WasmSymbol, depth: number, parentKey: string, siblingIdx: number) => {
+      const hasChildren = sym.children.length > 0;
+      const nodeKey = `${parentKey}/${sym.kind}:${sym.name}#${siblingIdx}`;
+      const isCollapsed = hasChildren && collapsedNodes.has(nodeKey);
+
       const row = document.createElement('div');
       row.className = 'outline-item';
-      row.style.paddingLeft = `${10 + depth * 14}px`;
+      row.style.paddingLeft = `${6 + depth * 12}px`;
       row.title = `${sym.name} (${sym.detail}) — Line ${sym.line + 1}`;
-      row.innerHTML = `
-        <div class="outline-left">
-          <span class="sym-tag sym-${sym.kind}">${shortTag(sym.kind)}</span>
-          <span class="outline-name">${escapeHtml(sym.name)}</span>
-        </div>
-        <span class="outline-detail">${escapeHtml(sym.detail)}</span>
-      `;
+
+      const left = document.createElement('div');
+      left.className = 'outline-left';
+
+      if (hasChildren) {
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = `outline-toggle${isCollapsed ? ' collapsed' : ''}`;
+        toggleBtn.setAttribute('aria-expanded', String(!isCollapsed));
+        toggleBtn.title = isCollapsed ? 'Expand' : 'Collapse';
+        toggleBtn.textContent = '▾';
+        toggleBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (collapsedNodes.has(nodeKey)) {
+            collapsedNodes.delete(nodeKey);
+          } else {
+            collapsedNodes.add(nodeKey);
+          }
+          renderOutline(lastSymbols);
+        });
+        left.appendChild(toggleBtn);
+      } else {
+        const spacer = document.createElement('span');
+        spacer.className = 'outline-spacer';
+        left.appendChild(spacer);
+      }
+
+      const tag = document.createElement('span');
+      tag.className = `sym-tag sym-${sym.kind}`;
+      tag.textContent = shortTag(sym.kind);
+      left.appendChild(tag);
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'outline-name';
+      nameEl.textContent = sym.name;
+      left.appendChild(nameEl);
+
+      const detailEl = document.createElement('span');
+      detailEl.className = 'outline-detail';
+      detailEl.textContent = isCollapsed
+        ? `${sym.children.length} item${sym.children.length === 1 ? '' : 's'}`
+        : sym.detail;
+
+      row.appendChild(left);
+      row.appendChild(detailEl);
+
       row.addEventListener('click', () => jumpTo(sym.line, sym.startCol));
+      if (hasChildren) {
+        row.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          if (collapsedNodes.has(nodeKey)) {
+            collapsedNodes.delete(nodeKey);
+          } else {
+            collapsedNodes.add(nodeKey);
+          }
+          renderOutline(lastSymbols);
+        });
+      }
+
       outlineTree.appendChild(row);
-      for (const child of sym.children) {
-        addNode(child, depth + 1);
+
+      if (hasChildren && !isCollapsed) {
+        sym.children.forEach((child, idx) => addNode(child, depth + 1, nodeKey, idx));
       }
     };
 
-    for (const s of symbols) {
-      addNode(s, 0);
-    }
+    symbols.forEach((s, idx) => addNode(s, 0, '', idx));
     symbolCountEl.textContent = String(total);
   };
+
+  document.getElementById('btn-expand-all')!.addEventListener('click', () => {
+    collapsedNodes.clear();
+    renderOutline(lastSymbols);
+  });
+
+  document.getElementById('btn-collapse-all')!.addEventListener('click', () => {
+    collapsedNodes.clear();
+    const collectCollapsible = (nodes: WasmSymbol[], depth: number, parentKey: string) => {
+      nodes.forEach((sym, idx) => {
+        const nodeKey = `${parentKey}/${sym.kind}:${sym.name}#${idx}`;
+        if (sym.children.length > 0) {
+          if (depth >= 1) {
+            collapsedNodes.add(nodeKey);
+          }
+          collectCollapsible(sym.children, depth + 1, nodeKey);
+        }
+      });
+    };
+    collectCollapsible(lastSymbols, 0, '');
+    renderOutline(lastSymbols);
+  });
 
   const renderAnalysis = (res: WasmAnalysisResult) => {
     const model = editor.getModel();
@@ -228,6 +311,7 @@ async function bootstrap(): Promise<void> {
   sampleSelect.addEventListener('change', () => {
     const selected = SAMPLES.find((s) => s.id === sampleSelect.value);
     if (!selected) return;
+    collapsedNodes.clear();
     currentFilename = selected.filename;
     statusFileEl.textContent = currentFilename;
     editor.setValue(selected.code);

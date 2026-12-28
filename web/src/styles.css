@@ -192,6 +192,34 @@ body,
   flex-shrink: 0;
 }
 
+.outline-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.outline-action-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  border-radius: 4px;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.outline-action-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--text);
+}
+
 .pill {
   background: var(--bg);
   border: 1px solid var(--border);
@@ -257,8 +285,39 @@ body,
 .outline-left {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
+}
+
+.outline-toggle {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  flex-shrink: 0;
+  border-radius: 3px;
+  transition: transform 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.outline-toggle:hover {
+  background: var(--border);
+  color: var(--text);
+}
+
+.outline-toggle.collapsed {
+  transform: rotate(-90deg);
+}
+
+.outline-spacer {
+  width: 16px;
+  flex-shrink: 0;
 }
 
 .sym-tag {
