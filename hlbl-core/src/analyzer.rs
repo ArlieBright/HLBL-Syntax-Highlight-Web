@@ -405,6 +405,7 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
 
     let mut section = ActiveSection::None;
     let mut current_subroutine: Option<String> = None;
+    let mut in_exception_block = false;
     let mut block_stack: Vec<OpenBlock> = Vec::new();
     let mut paren_stack: Vec<(char, u32, u32, u32)> = Vec::new();
 
@@ -606,8 +607,8 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                 _ => ActiveSection::Statements,
             };
 
-            // Inside a SUBROUTINE, VARIABLES and STATEMENTS are local to that subroutine
-            if current_subroutine.is_none() {
+            // Inside a SUBROUTINE or BLOCK_EXCEPTION, VARIABLES and STATEMENTS are local to that block
+            if current_subroutine.is_none() && !in_exception_block {
                 if seen_main_statements && new_sec != ActiveSection::Statements {
                     diagnostics.push(Diagnostic {
                         code: "HLBL015".to_string(),
@@ -1383,13 +1384,15 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                 &mut diagnostics,
                 &mut folding_ranges,
             ),
-            "EXCEPTION" => {
+            "EXCEPTION" | "BLOCK_EXCEPTION" => {
                 block_stack.push(OpenBlock {
                     kind: BlockKind::Exception,
                     line: tok.line,
                     start_col: tok.start_col,
                     end_col: tok.end_col,
                 });
+                in_exception_block = true;
+                section = ActiveSection::Statements;
                 let exc_name = if idx + 1 < code_tokens.len()
                     && code_tokens[idx + 1].kind == TokenKind::Identifier
                     && code_tokens[idx + 1].line == tok.line
@@ -1398,28 +1401,38 @@ fn analyze_internal(source: &str) -> InternalAnalysis {
                     declared_exceptions.insert(code_tokens[idx + 1].upper.clone());
                     code_tokens[idx + 1].text.clone()
                 } else {
-                    "EXCEPTION".to_string()
+                    tok.upper.clone()
+                };
+                let exc_sym = DocumentSymbol {
+                    name: exc_name,
+                    detail: if u == "BLOCK_EXCEPTION" {
+                        "Block Exception (SBX)".to_string()
+                    } else {
+                        "Exception Handler".to_string()
+                    },
+                    kind: SymbolKind::Exception,
+                    line: tok.line,
+                    start_col: tok.start_col,
+                    end_line: tok.end_line,
+                    end_col: tok.end_col,
+                    children: Vec::new(),
                 };
                 if let Some(sec_sym) = current_section_sym.as_mut() {
-                    sec_sym.children.push(DocumentSymbol {
-                        name: exc_name,
-                        detail: "Exception Handler".to_string(),
-                        kind: SymbolKind::Exception,
-                        line: tok.line,
-                        start_col: tok.start_col,
-                        end_line: tok.end_line,
-                        end_col: tok.end_col,
-                        children: Vec::new(),
-                    });
+                    sec_sym.children.push(exc_sym);
+                } else {
+                    section_symbols.push(exc_sym);
                 }
             }
-            "ENDEXCEPTION" | "END_EXCEPTION" => close_block(
-                &mut block_stack,
-                BlockKind::Exception,
-                tok,
-                &mut diagnostics,
-                &mut folding_ranges,
-            ),
+            "ENDEXCEPTION" | "END_EXCEPTION" => {
+                close_block(
+                    &mut block_stack,
+                    BlockKind::Exception,
+                    tok,
+                    &mut diagnostics,
+                    &mut folding_ranges,
+                );
+                in_exception_block = block_stack.iter().any(|b| b.kind == BlockKind::Exception);
+            }
             "MONITOR" => {
                 block_stack.push(OpenBlock {
                     kind: BlockKind::Monitor,
@@ -1888,7 +1901,7 @@ fn check_statement_lines(
             }
         }
 
-        if matches!(fu, "STATEMENTS" | "BEGIN") {
+        if matches!(fu, "STATEMENTS" | "BEGIN" | "BLOCK_EXCEPTION" | "EXCEPTION") {
             in_statements = true;
             continue;
         }
@@ -2103,6 +2116,7 @@ fn check_statement_lines(
                 | "ENDMONITOR"
                 | "END_MONITOR"
                 | "EXCEPTION"
+                | "BLOCK_EXCEPTION"
                 | "ENDEXCEPTION"
                 | "END_EXCEPTION"
                 | "SUBROUTINE"
@@ -2176,8 +2190,16 @@ pub fn hover_at(source: &str, line: u32, col: u32) -> Option<HoverInfo> {
     // 1. OM Reference breakdown
     if tok.kind == TokenKind::OmReference {
         let (comp, blk, param, warns) = parse_om_parts(&tok.text);
-        let mut md = format!("**Unsecured OM Connection** `{}`\n\n", tok.text);
-        if let Some(c) = comp {
+        let is_same_compound = tok.text.starts_with("::") && comp.is_none();
+        let header = if is_same_compound {
+            format!("**Same-Compound External OM Connection** `{}`\n\n", tok.text)
+        } else {
+            format!("**External OM Connection** `{}`\n\n", tok.text)
+        };
+        let mut md = header;
+        if is_same_compound {
+            md.push_str("- **Compound:** *Same compound (`::`)*\n");
+        } else if let Some(c) = comp {
             md.push_str(&format!("- **Compound:** `{}`\n", c));
         }
         if let Some(b) = blk {
@@ -2194,7 +2216,11 @@ pub fn hover_at(source: &str, line: u32, col: u32) -> Option<HoverInfo> {
         }
         return Some(HoverInfo {
             title: tok.text.clone(),
-            category: "OM Reference".to_string(),
+            category: if is_same_compound {
+                "Same-Compound OM Reference".to_string()
+            } else {
+                "OM Reference".to_string()
+            },
             markdown: md,
             line: tok.line,
             start_col: tok.start_col,
@@ -2614,6 +2640,7 @@ pub fn format_hlbl(source: &str) -> String {
                 | "REPEAT"
                 | "CASES"
                 | "EXCEPTION"
+                | "BLOCK_EXCEPTION"
                 | "MONITOR"
         ) && !trimmed.to_ascii_uppercase().contains("ENDIF")
             && !trimmed.to_ascii_uppercase().contains("ENDWHILE")

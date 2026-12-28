@@ -84,7 +84,7 @@ fn classify_word(upper: &str) -> TokenKind {
         | "REPEAT" | "UNTIL"
         | "CASES" | "WHEN" | "ENDCASE" | "END_CASE"
         | "SUBROUTINE" | "ENDSUBROUTINE" | "END_SUBROUTINE"
-        | "EXCEPTION" | "ENDEXCEPTION" | "END_EXCEPTION"
+        | "EXCEPTION" | "BLOCK_EXCEPTION" | "ENDEXCEPTION" | "END_EXCEPTION"
         | "MONITOR" | "ENDMONITOR" | "END_MONITOR"
         | "GOTO" | "CALL" | "EXIT" | "EXITLOOP" | "ABORT" | "RETRY" | "RETURN" => {
             TokenKind::KeywordControl
@@ -94,7 +94,7 @@ fn classify_word(upper: &str) -> TokenKind {
         | "START_TIMER" | "STOP_TIMER" | "RESET_TIMER"
         | "SENDMSG" | "SENDCONF" | "SET_SBXS"
         | "DISABLE" | "ENABLE" | "ON" | "OFF"
-        | "SECURED" | "BLOCK_EXCEPTION"
+        | "SECURED"
         | "SET_ARRAY" | "MULT_ARRAY" => TokenKind::KeywordCommand,
 
         "B" | "I" | "R" | "S" | "S6" | "S12" | "S80"
@@ -416,18 +416,28 @@ pub fn lex(source: &str) -> LexResult {
             continue;
         }
 
-        // Unsecured OM Reference (:COMP:BLK.PARAM, ::COMP:BLK.PARAM, :BLK.PARAM)
+        // External / Unsecured OM Reference:
+        //   `:COMPOUND:BLOCK.PARAM` (explicit compound)
+        //   `::BLOCK.PARAM` or `::BLOCK` (same-compound external OM connection)
+        //   `:BLOCK.PARAM` (same-compound shorthand)
         // Distinguish from declaration colon (`x:R;`) by checking lookahead for `::` or an additional `:` or `.`.
-        if ch == ':' && i + 1 < len && (chars[i + 1] == ':' || is_ident_start(chars[i + 1])) {
+        if ch == ':'
+            && i + 1 < len
+            && (chars[i + 1] == ':' || is_ident_start(chars[i + 1]) || chars[i + 1].is_ascii_digit())
+        {
             let mut j = i + 1;
             let mut has_extra_sep = chars[j] == ':';
             while j < len && is_om_char(chars[j]) {
+                // Stop before assignment operator `:=` (e.g., `::PUMP1.OUT:=TRUE;`)
+                if chars[j] == ':' && j + 1 < len && chars[j + 1] == '=' {
+                    break;
+                }
                 if j > i + 1 && (chars[j] == ':' || chars[j] == '.') {
                     has_extra_sep = true;
                 }
                 j += 1;
             }
-            if has_extra_sep {
+            if has_extra_sep && j > i + 2 {
                 let mut text = String::new();
                 while i < j {
                     text.push(advance(&mut i, &mut line, &mut col));

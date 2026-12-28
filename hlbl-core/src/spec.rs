@@ -329,9 +329,9 @@ pub const SPEC_ENTRIES: &[SpecEntry] = &[
         name: "ENDEXCEPTION",
         category: "Control Flow",
         signature: "ENDEXCEPTION",
-        summary: "Closes an EXCEPTION block.",
-        example: "ENDEXCEPTION",
-        note: "",
+        summary: "Closes an EXCEPTION or BLOCK_EXCEPTION handler block.",
+        example: "BLOCK_EXCEPTION\n    ::VALVE1.OUT := FALSE;\nENDEXCEPTION",
+        note: "Valid closure for both EXCEPTION and BLOCK_EXCEPTION.",
     },
     SpecEntry {
         name: "MONITOR",
@@ -520,11 +520,11 @@ pub const SPEC_ENTRIES: &[SpecEntry] = &[
     },
     SpecEntry {
         name: "BLOCK_EXCEPTION",
-        category: "Sequence Command",
-        signature: "BLOCK_EXCEPTION",
-        summary: "References or invokes a Standard Block Exception (SBX) condition.",
-        example: "BLOCK_EXCEPTION;",
-        note: "",
+        category: "Control Flow",
+        signature: "BLOCK_EXCEPTION [<name>]\n    ...\nENDEXCEPTION",
+        summary: "Defines a Standard Block Exception (SBX) handler block executed on block/system exceptions.",
+        example: "BLOCK_EXCEPTION\n    ::VALVE1.OUT := FALSE;\n    SENDMSG(\"Block exception triggered\", 1);\nENDEXCEPTION",
+        note: "Closed with ENDEXCEPTION.",
     },
     // Built-in Functions
     SpecEntry {

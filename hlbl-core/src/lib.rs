@@ -276,4 +276,48 @@ ENDSEQUENCE
         assert!(res.diagnostics.iter().any(|d| d.code == "HLBL020"));
         assert_eq!(res.diagnostics.iter().filter(|d| d.code == "HLBL021").count(), 2);
     }
+
+    #[test]
+    fn block_exception_closes_with_endexception_and_double_colon_statements_are_valid() {
+        let src = r#"
+INDEPENDENT_SEQUENCE S1
+VARIABLES
+    flag : B;
+STATEMENTS
+    flag := TRUE;
+    ::PUMP1.OUT := TRUE;
+    ::PUMP2.OUT:=FALSE;
+    ::101XV.OUT := flag;
+    ACTIVATE(::DRAIN_DEP);
+    BLOCK_EXCEPTION
+        ::PUMP1.OUT := FALSE;
+        ::101XV.OUT:=FALSE;
+        SENDMSG("Safe state", 1);
+    ENDEXCEPTION
+ENDSEQUENCE
+"#;
+        let res = analyzer::analyze(src);
+        let errs_and_warns: Vec<_> = res
+            .diagnostics
+            .iter()
+            .filter(|d| matches!(d.severity, Severity::Error | Severity::Warning))
+            .collect();
+        assert!(
+            errs_and_warns.is_empty(),
+            "Expected zero errors/warnings for BLOCK_EXCEPTION + :: statements, got: {:#?}",
+            errs_and_warns
+        );
+
+        // Hover over ::PUMP1.OUT describes same-compound external OM connection
+        let lines: Vec<&str> = src.lines().collect();
+        let ln = lines.iter().position(|l| l.contains("::PUMP1.OUT :=")).unwrap() as u32;
+        let col = lines[ln as usize].find("::PUMP1.OUT").unwrap() as u32 + 3;
+        let hov = analyzer::hover_at(src, ln, col).expect("hover ::PUMP1.OUT");
+        assert!(hov.markdown.contains("Same compound"));
+
+        // Unclosed BLOCK_EXCEPTION still produces HLBL004
+        let unclosed = "INDEPENDENT_SEQUENCE S1\nSTATEMENTS\n    BLOCK_EXCEPTION\n        ::PUMP1.OUT := FALSE;\nENDSEQUENCE\n";
+        let unclosed_res = analyzer::analyze(unclosed);
+        assert!(unclosed_res.diagnostics.iter().any(|d| d.code == "HLBL004"));
+    }
 }

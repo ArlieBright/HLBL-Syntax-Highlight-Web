@@ -46,9 +46,10 @@ HLBL source files are commonly preprocessed by `cpp` prior to `hlblc` compilatio
 - **Step Label (Operator Display Step)**: `$$STEP_NAME$$` — updates the block's visible step identifier for FoxView / operator displays.
 
 ### 2.5 Object Manager (OM) References
-- **Unsecured (direct) OM connection**:
-  - `:COMPOUND:BLOCK.PARAM` or `::COMPOUND:BLOCK.PARAM`
-  - `:BLOCK.PARAM` (same compound)
+- **Unsecured (direct) external OM connection**:
+  - `:COMPOUND:BLOCK.PARAM` — explicit compound, block, and parameter
+  - `::BLOCK.PARAM` (or `::BLOCK`) — external OM connection in the **same compound** (valid at the beginning of a statement, e.g. `::VALVE1.OUT := TRUE;`)
+  - `:BLOCK.PARAM` — same-compound shorthand
   - Compound and block names in Foxboro I/A Series are up to **12 characters** (alphanumeric + `_`).
 - **Secured OM connection**: Declared in `USER_LABELS` and bound to a block I/O parameter (`BI0001`, `RI0001`, etc.) or `SECURED` connection.
 
@@ -172,7 +173,7 @@ Additional built-in read-only system attributes:
 - **Repeat Loop**: `REPEAT ... UNTIL <cond>;`
 - **Cases / When**: `CASES ... WHEN <cond> DO ... ENDCASE;`
 - **Monitor Block**: `MONITOR ... ENDMONITOR;`
-- **Exception Block**: `EXCEPTION ... ENDEXCEPTION;`
+- **Exception Block**: `EXCEPTION ... ENDEXCEPTION;` and `BLOCK_EXCEPTION ... ENDEXCEPTION;`
 - **Subroutine**: `SUBROUTINE <name>[(params)]; [VARIABLES ...] STATEMENTS ... ENDSUBROUTINE`
 - **Jump & Loop Control**: `GOTO <label>;`, `CALL <subroutine>[(args)];`, `EXIT;`, `EXITLOOP;`, `ABORT;`, `RETRY;`
 - **Timing & Synchronization**:
